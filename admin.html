@@ -26,13 +26,29 @@
       width: 30vw;
       height: 100vh;
       box-sizing: border-box;
-      padding: 10px;
+      padding: 12px;
       background: #181818;
       border-left: 1px solid #333;
       overflow-y: auto;
     }
     h2, h3 {
       margin-top: 0;
+    }
+    .ws-status {
+      font-size: 12px;
+      padding: 6px 8px;
+      border-radius: 4px;
+      margin-bottom: 10px;
+      background: #242424;
+      border: 1px solid #3a3a3a;
+    }
+    .ws-status.ok {
+      border-color: #2e8b57;
+      color: #8ce0b0;
+    }
+    .ws-status.err {
+      border-color: #aa3333;
+      color: #ff9b9b;
     }
     label {
       font-size: 13px;
@@ -64,16 +80,18 @@
     }
     .target-item {
       border: 1px solid #333;
-      padding: 6px;
-      margin-bottom: 6px;
+      padding: 8px;
+      margin-bottom: 8px;
       border-radius: 4px;
       font-size: 13px;
+      background: #1f1f1f;
     }
     .target-item button {
       width: auto;
       padding: 4px 8px;
       font-size: 12px;
-      margin-top: 4px;
+      margin-top: 6px;
+      margin-bottom: 0;
       background: #aa3333;
       border-color: #aa3333;
     }
@@ -85,6 +103,8 @@
   <div id="map"></div>
 
   <div id="panel">
+    <div id="wsStatus" class="ws-status">WS: підключення...</div>
+
     <h2>Додати ціль</h2>
 
     <label for="type">Тип</label>
@@ -124,6 +144,13 @@
 
 <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
 <script>
+  // Вкажи адресу WebSocket-сервера (наприклад, "wss://your-backend.example.com")
+  // Якщо null — використає поточний хост
+  const WS_URL = null;
+
+  // За потреби передавай токен/ключ авторизації, якщо бекенд його перевіряє
+  const ADMIN_TOKEN = "";
+
   // ===== КАРТА =====
   const map = L.map("map").setView([49, 31], 6);
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -140,44 +167,81 @@
     lonInput.value = e.latlng.lng.toFixed(4);
   });
 
-  // ===== НАПРЯМКИ (ФІКСОВІ) =====
+  // ===== НАПРЯМКИ =====
+  const INV_SQRT2 = +(1 / Math.SQRT2).toFixed(4);
+
   function dirToVector(d) {
     switch (d) {
       case "N":  return { dx:  0, dy: +1 };
-      case "NE": return { dx: +1, dy: +1 };
+      case "NE": return { dx: +INV_SQRT2, dy: +INV_SQRT2 };
       case "E":  return { dx: +1, dy:  0 };
-      case "SE": return { dx: +1, dy: -1 };
+      case "SE": return { dx: +INV_SQRT2, dy: -INV_SQRT2 };
       case "S":  return { dx:  0, dy: -1 };
-      case "SW": return { dx: -1, dy: -1 };
+      case "SW": return { dx: -INV_SQRT2, dy: -INV_SQRT2 };
       case "W":  return { dx: -1, dy:  0 };
-      case "NW": return { dx: -1, dy: +1 };
+      case "NW": return { dx: -INV_SQRT2, dy: +INV_SQRT2 };
+      default:   return { dx:  0, dy:  0 };
     }
   }
 
-  // ===== WS =====
-  const ws = new WebSocket(
-    (location.protocol === "https:" ? "wss://" : "ws://") + location.host
-  );
+  // ===== WS З АВТОПЕРЕПІДКЛЮЧЕННЯМ =====
+  const wsStatusEl = document.getElementById("wsStatus");
+  const targetWsUrl =
+    WS_URL || ((location.protocol === "https:" ? "wss://" : "ws://") + location.host);
 
+  let ws = null;
+  let reconnectTimer = null;
   let currentTargets = [];
   const listEl = document.getElementById("list");
 
-  ws.onopen = () => console.log("WS admin connected");
+  function setWsStatus(text, stateClass = "") {
+    wsStatusEl.textContent = text;
+    wsStatusEl.className = `ws-status ${stateClass}`.trim();
+  }
 
-  ws.onmessage = ev => {
-    let data;
-    try { data = JSON.parse(ev.data); } catch { return; }
-
-    if (data.type === "state") {
-      currentTargets = data.targets || [];
-      renderList();
+  function connectWs() {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
     }
-  };
+
+    setWsStatus(`WS: підключення до ${targetWsUrl}...`);
+    ws = new WebSocket(targetWsUrl);
+
+    ws.onopen = () => {
+      setWsStatus(`WS: підключено (${targetWsUrl})`, "ok");
+      if (ADMIN_TOKEN) {
+        send({ role: "admin", action: "auth", token: ADMIN_TOKEN });
+      }
+    };
+
+    ws.onmessage = ev => {
+      let data;
+      try { data = JSON.parse(ev.data); } catch { return; }
+
+      if (data.type === "state") {
+        currentTargets = Array.isArray(data.targets) ? data.targets : [];
+        renderList();
+      }
+    };
+
+    ws.onclose = () => {
+      setWsStatus("WS: відключено (повтор через 3 сек)...", "err");
+      reconnectTimer = setTimeout(connectWs, 3000);
+    };
+
+    ws.onerror = () => {
+      setWsStatus("WS: помилка з'єднання", "err");
+    };
+  }
 
   function send(obj) {
-    if (ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(obj));
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      alert("Немає активного з'єднання з WebSocket-сервером.");
+      return;
     }
+    const payload = ADMIN_TOKEN ? { ...obj, token: ADMIN_TOKEN } : obj;
+    ws.send(JSON.stringify(payload));
   }
 
   // ===== СПИСОК =====
@@ -189,13 +253,19 @@
     }
 
     currentTargets.forEach(t => {
+      const lat = Number(t.lat);
+      const lon = Number(t.lon);
+      const dx = Number(t.dx ?? 0);
+      const dy = Number(t.dy ?? 0);
+      const speed = Number(t.speed ?? 0);
+
       const div = document.createElement("div");
       div.className = "target-item";
       div.innerHTML = `
-        <div><b>${t.type}</b></div>
-        <div>ID: ${t.id}</div>
-        <div>Lat: ${t.lat.toFixed(3)}, Lon: ${t.lon.toFixed(3)}</div>
-        <div>dx: ${t.dx}, dy: ${t.dy}, v: ${t.speed}</div>
+        <div><b>${t.type || "unknown"}</b></div>
+        <div>ID: ${t.id ?? "—"}</div>
+        <div>Lat: ${Number.isFinite(lat) ? lat.toFixed(3) : "—"}, Lon: ${Number.isFinite(lon) ? lon.toFixed(3) : "—"}</div>
+        <div>dx: ${dx}, dy: ${dy}, v: ${speed}</div>
       `;
       const btn = document.createElement("button");
       btn.textContent = "Видалити";
@@ -216,9 +286,10 @@
       return;
     }
 
-    const type  = document.getElementById("type").value;
-    const dir   = document.getElementById("dir").value;
-    const speed = parseFloat(document.getElementById("speed").value) || 0.03;
+    const type = document.getElementById("type").value;
+    const dir = document.getElementById("dir").value;
+    const parsedSpeed = parseFloat(document.getElementById("speed").value);
+    const speed = Number.isNaN(parsedSpeed) ? 0.03 : parsedSpeed;
     const { dx, dy } = dirToVector(dir);
 
     send({
@@ -232,6 +303,8 @@
     if (!confirm("Точно очистити всі цілі?")) return;
     send({ role: "admin", action: "clear" });
   };
+
+  connectWs();
 </script>
 
 </body>
