@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="uk">
 <head>
 <meta charset="UTF-8">
 <title>Вхід в адмінку</title>
@@ -7,34 +7,45 @@
 body {
   background:#111;
   color:#eee;
-  font-family:Arial;
+  font-family:system-ui, -apple-system, sans-serif;
   display:flex;
   justify-content:center;
   align-items:center;
   height:100vh;
+  margin:0;
 }
 #box {
   background:#222;
   padding:20px;
-  border-radius:6px;
-  width:260px;
+  border-radius:8px;
+  width:280px;
   text-align:center;
+  border:1px solid #333;
 }
 input {
   width:100%;
+  box-sizing:border-box;
   padding:10px;
   margin-top:10px;
   background:#333;
   border:1px solid #555;
   color:#eee;
+  border-radius:6px;
 }
 button {
   width:100%;
+  box-sizing:border-box;
   padding:10px;
   margin-top:10px;
-  background:#444;
+  background:#2d6cff;
   color:#fff;
-  border:1px solid #666;
+  border:none;
+  border-radius:6px;
+  cursor:pointer;
+  font-weight:600;
+}
+button:hover {
+  filter:brightness(1.1);
 }
 </style>
 </head>
@@ -42,26 +53,43 @@ button {
 
 <div id="box">
   <h3>Адмін вхід</h3>
-  <input id="p" type="password" placeholder="Пароль">
+  <input id="p" type="password" placeholder="Пароль" onkeydown="if(event.key==='Enter') login()">
   <button onclick="login()">Увійти</button>
-  <div id="err" style="color:#f44; margin-top:10px;"></div>
+  <div id="err" style="color:#f55; margin-top:10px; font-size:13px;"></div>
 </div>
 
 <script>
-function login() {
-  fetch("/admin-login", {
-    method:"POST",
-    headers:{ "Content-Type":"application/json" },
-    body:JSON.stringify({ password: document.getElementById("p").value })
-  })
-  .then(r => r.json())
-  .then(d => {
-    if (d.ok) {
-      location.href = "/admin-real"; // відкриємо реальну адмінку
-    } else {
-      document.getElementById("err").innerText = "Неправильний пароль!";
+// Вставь сюда URL твоего Worker, например: "https://air-monitor-ws.ТВОЙ_ПОДДОМЕН.workers.dev"
+const WORKER_HTTP_URL = "";
+
+async function login() {
+  const errEl = document.getElementById("err");
+  const password = document.getElementById("p").value;
+  errEl.innerText = "";
+
+  const endpoint = (WORKER_HTTP_URL || location.origin).replace(/\/+$/, "") + "/admin-login";
+
+  try {
+    const r = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password })
+    });
+
+    if (!r.ok) {
+      errEl.innerText = "Помилка сервера (" + r.status + ")";
+      return;
     }
-  });
+
+    const d = await r.json();
+    if (d.ok) {
+      location.href = "/admin.html";
+    } else {
+      errEl.innerText = "Неправильний пароль!";
+    }
+  } catch (e) {
+    errEl.innerText = "Помилка з'єднання з сервером";
+  }
 }
 </script>
 
