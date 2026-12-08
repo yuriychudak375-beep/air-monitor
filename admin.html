@@ -145,7 +145,7 @@
 <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
 <script>
   // Вставь сюда URL твоего Worker (или оставь пустым, если хостится на том же домене)
-  const WORKER_HTTP_URL = "https://air-monitor-ws.yuriychudak375.workers.dev";
+  const WORKER_HTTP_URL = "https://air-monitor-add.yuriychudak375.workers.dev/";
   const WS_URL = WORKER_HTTP_URL
     ? WORKER_HTTP_URL.replace(/^http/, "ws")
     : ((location.protocol === "https:" ? "wss://" : "ws://") + location.host);
