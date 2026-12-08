@@ -37,7 +37,6 @@
       transition: 0.15s;
     }
     #adminBtn:hover { background: #1b4ed6; }
-
     body.light #adminBtn { background: #222; color: #fff; }
     body.light #adminBtn:hover { background: #000; }
 
@@ -233,15 +232,17 @@
 
   <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
   <script>
-    // За потреби вкажи зовнішній URL WebSocket-сервера (наприклад, "wss://your-backend.example.com")
-    // Якщо залишити null — підключатиметься до поточного хосту
-    const WS_URL = null;
+    // Вставь сюда URL твоего Worker (или оставь пустым, если хостится на том же домене)
+    const WORKER_HTTP_URL = "";
+    const WS_URL = WORKER_HTTP_URL
+      ? WORKER_HTTP_URL.replace(/^http/, "ws")
+      : ((location.protocol === "https:" ? "wss://" : "ws://") + location.host);
 
-    // Не зберігай бойовий токен бота у відкритому клієнтському коді; краще перевипустити його через @BotFather
+    // Опциональный URL прокси-эндпоинта для новостей Telegram (не храни токен бота в клиенте)
     const TG_BOT_PROXY_URL = null;
 
     document.getElementById("adminBtn").onclick = () => {
-      location.href = "/admin-login.html";
+      location.href = "/admin.html";
     };
 
     const map = L.map("map").setView([49, 31], 6);
@@ -356,7 +357,7 @@
     };
 
     // =====================================================
-    //  МОДЕЛІ ЛІТАКІВ
+    //  МОДЕЛІ ЛІТАКІВ ТА РУХ У БРАУЗЕРІ
     // =====================================================
 
     const MODEL_PNG = {
@@ -399,11 +400,28 @@
     }
 
     const markers = new Map();
+    let rawTargets = [];
+
+    function computeCurrentTargets() {
+      const now = Date.now();
+      return rawTargets.map(t => {
+        if (typeof t.lat0 === "number" && typeof t.createdAt === "number") {
+          const dtSec = Math.max(0, (now - t.createdAt) / 1000);
+          return {
+            ...t,
+            lat: t.lat0 + (t.dy || 0) * (t.speed || 0) * dtSec,
+            lon: t.lon0 + (t.dx || 0) * (t.speed || 0) * dtSec
+          };
+        }
+        return t;
+      });
+    }
 
     function update(list = []) {
       const alive = new Set();
 
       list.forEach(t => {
+        if (typeof t.lat !== "number" || typeof t.lon !== "number") return;
         alive.add(t.id);
 
         let marker = markers.get(t.id);
@@ -415,7 +433,7 @@
           marker.setLatLng([t.lat, t.lon]);
         }
 
-        let angle = Math.atan2(t.dy, t.dx) * 180 / Math.PI;
+        let angle = Math.atan2(t.dy || 0, t.dx || 0) * 180 / Math.PI;
         angle = 90 - angle + (ROT_OFFSET[t.type] || 0);
         marker._imgRef.style.transform = `rotate(${angle}deg)`;
       });
@@ -427,6 +445,12 @@
         }
       });
     }
+
+    setInterval(() => {
+      if (rawTargets.length > 0) {
+        update(computeCurrentTargets());
+      }
+    }, 1000);
 
     // =====================================================
     //  РАЙОНИ ТА ТРИВОГИ (ЖОВТИЙ ТА ЧЕРВОНИЙ РІВНІ)
@@ -441,7 +465,6 @@
         .trim();
     }
 
-    // Повертає "red", "yellow" або null (якщо тривоги немає)
     function resolveAlertLevel(item) {
       const raw = String(
         item.alert_level ??
@@ -459,17 +482,13 @@
       if (["red", "червоний", "high", "active", "air_raid", "alarm", "critical"].includes(raw)) {
         return "red";
       }
-
-      // Якщо статус/тип не вказано явно, але об'єкт є у списку активних тривог — вважаємо червоним
       if (item.active === true || item.is_active === true || item.location_title || item.rayon) {
         return "red";
       }
-
       return null;
     }
 
     let rayonByKey = new Map();
-    // Зберігає рівень для кожного району: key -> { level: "red" | "yellow", startedAt: string|null }
     let activeRayons = new Map();
 
     fetch("rayony.geojson")
@@ -493,6 +512,7 @@
         }).addTo(map);
 
         console.log("Rayons loaded:", rayonByKey.size);
+        if (activeRayons.size > 0) updateRayonStyles();
       })
       .catch(err => console.error("GeoJSON load error:", err));
 
@@ -549,7 +569,6 @@
       activeRayons.clear();
 
       alertList.forEach(a => {
-        // Якщо передано явний тип події і він точно не повітряна тривога — пропускаємо
         if (a.alert_type && !["air_raid", "yellow", "red"].includes(String(a.alert_type).toLowerCase())) {
           return;
         }
@@ -561,7 +580,6 @@
         const key = norm(rawTitle);
         if (!key || !rayonByKey.has(key)) return;
 
-        // Червоний рівень має пріоритет над жовтим, якщо прийшло два записи по одному району
         const existing = activeRayons.get(key);
         if (!existing || (existing.level === "yellow" && level === "red")) {
           activeRayons.set(key, {
@@ -573,6 +591,21 @@
 
       updateRayonStyles();
     }
+
+    async function pollAlerts() {
+      const base = WORKER_HTTP_URL || location.origin;
+      try {
+        const r = await fetch(`${base}/alerts`);
+        const d = await r.json();
+        if (d && Array.isArray(d.alerts)) {
+          applyAlerts(d.alerts);
+        }
+      } catch (e) {
+        console.error("Poll alerts error:", e);
+      }
+    }
+    setInterval(pollAlerts, 10000);
+    pollAlerts();
 
     // =====================================================
     //  ПАНЕЛЬ НОВИН
@@ -589,7 +622,7 @@
 
     refreshNews.onclick = async () => {
       if (!TG_BOT_PROXY_URL) {
-        messagesList.innerHTML = "Стрічка новин вимкнена (не налаштовано безпечний проксі для Telegram API).";
+        messagesList.innerHTML = "Стрічка новин вимкнена (не задано безпечний проксі для Telegram API).";
         return;
       }
 
@@ -619,18 +652,21 @@
     //  WEBSOCKET
     // =====================================================
 
-    const targetWsUrl =
-      WS_URL || ((location.protocol === "https:" ? "wss://" : "ws://") + location.host);
+    const ws = new WebSocket(WS_URL);
 
-    const ws = new WebSocket(targetWsUrl);
-
-    ws.onopen = () => console.log("WS viewer connected:", targetWsUrl);
+    ws.onopen = () => console.log("WS viewer connected:", WS_URL);
 
     ws.onmessage = e => {
       try {
         const d = JSON.parse(e.data);
-        if (d.type === "state") update(d.targets || []);
-        if (d.type === "alerts") applyAlerts(d.regions || d.alerts || d.data || []);
+        if (d.type === "state") {
+          rawTargets = Array.isArray(d.targets) ? d.targets : [];
+          update(computeCurrentTargets());
+          if (Array.isArray(d.alerts)) applyAlerts(d.alerts);
+        }
+        if (d.type === "alerts") {
+          applyAlerts(d.regions || d.alerts || d.data || []);
+        }
       } catch (err) {
         console.error("WS message parse error:", err);
       }
