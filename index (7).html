@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <title>Air Monitor — Viewer</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css" />
+
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    body.dark { background: #050608; color: #eee; }
+    body.light { background: #f2f2f2; color: #111; }
+
+    #map {
+      width: 100vw;
+      height: 100vh;
+    }
+
+    #adminBtn {
+      position: fixed;
+      top: 10px;
+      right: 10px;
+      z-index: 1000;
+      padding: 6px 12px;
+      background: #2d6cff;
+      color: #fff;
+      font-size: 13px;
+      border-radius: 8px;
+      cursor: pointer;
+      user-select: none;
+      transition: 0.15s;
+    }
+    #adminBtn:hover { background: #1b4ed6; }
+    body.light #adminBtn { background: #222; color: #fff; }
+    body.light #adminBtn:hover { background: #000; }
+
+    #hud {
+      position: fixed;
+      top: 10px;
+      left: 10px;
+      z-index: 1000;
+      background: rgba(0,0,0,0.65);
+      color: #fff;
+      padding: 6px 10px;
+      border-radius: 8px;
+      font-size: 13px;
+      backdrop-filter: blur(6px);
+    }
+    body.light #hud {
+      background: rgba(255,255,255,0.85);
+      color: #111;
+    }
+    #clock {
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+    #themeToggle {
+      border: none;
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 12px;
+      cursor: pointer;
+      background: #2d6cff;
+      color: #fff;
+    }
+    body.light #themeToggle {
+      background: #222;
+      color: #fff;
+    }
+
+    #legend {
+      position: fixed;
+      bottom: 10px;
+      left: 10px;
+      z-index: 1000;
+      background: rgba(0,0,0,0.65);
+      color: #fff;
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-size: 12px;
+      backdrop-filter: blur(6px);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    body.light #legend {
+      background: rgba(255,255,255,0.85);
+      color: #111;
+    }
+    .legend-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .legend-box {
+      display: inline-block;
+      width: 14px;
+      height: 14px;
+      border-radius: 3px;
+      flex-shrink: 0;
+    }
+    .legend-red {
+      background: #ff2a2a;
+      box-shadow: 0 0 8px rgba(255, 42, 42, 0.85);
+    }
+    .legend-yellow {
+      background: #ffcc00;
+      box-shadow: 0 0 8px rgba(255, 204, 0, 0.85);
+    }
+
+    #newsBtn {
+      position: fixed;
+      top: 50px;
+      right: 10px;
+      z-index: 1000;
+      padding: 6px 12px;
+      background: #0088cc;
+      color: #fff;
+      font-size: 13px;
+      border-radius: 8px;
+      cursor: pointer;
+      border: none;
+      transition: 0.15s;
+    }
+    #newsBtn:hover { background: #0077b5; }
+
+    #newsSidebar {
+      position: fixed;
+      top: 0;
+      right: -350px;
+      width: 320px;
+      height: 100%;
+      background: rgba(20, 22, 26, 0.95);
+      backdrop-filter: blur(10px);
+      box-shadow: -5px 0 15px rgba(0,0,0,0.5);
+      z-index: 2000;
+      transition: 0.3s;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      color: #eee;
+    }
+    body.light #newsSidebar {
+      background: rgba(255, 255, 255, 0.95);
+      color: #111;
+      border-left: 1px solid #ddd;
+    }
+    #newsSidebar.active { right: 0; }
+
+    .msg-item {
+      border-bottom: 1px solid #444;
+      padding: 10px 0;
+      font-size: 14px;
+    }
+    body.light .msg-item { border-bottom: 1px solid #ddd; }
+    .msg-date { color: #888; font-size: 11px; margin-bottom: 4px; }
+    .channel-link { color: #0088cc; text-decoration: none; font-weight: bold; }
+
+    .alarm-time-label {
+      background: rgba(0, 0, 0, 0.78) !important;
+      border: 1px solid rgba(255, 255, 255, 0.25) !important;
+      color: #fff !important;
+      font-size: 10px !important;
+      font-weight: bold !important;
+      padding: 2px 5px !important;
+      border-radius: 4px !important;
+      box-shadow: none !important;
+    }
+    .alarm-time-label.yellow {
+      border-color: rgba(255, 204, 0, 0.8) !important;
+      color: #ffe066 !important;
+    }
+    .alarm-time-label.red {
+      border-color: rgba(255, 60, 60, 0.85) !important;
+      color: #ff8585 !important;
+    }
+
+    .base-label {
+      background: none !important;
+      border: none !important;
+      color: #ffea00 !important;
+      font-weight: bold !important;
+      text-shadow: 1px 1px 2px #000;
+      box-shadow: none !important;
+    }
+  </style>
+</head>
+<body class="dark">
+  <div id="map"></div>
+
+  <div id="adminBtn">Адмін</div>
+  <button id="newsBtn">Новини ШРБ</button>
+
+  <div id="newsSidebar">
+    <div style="display:flex; justify-content: space-between; align-items: center;">
+      <h3 style="margin:0;">Стрічка <a href="https://t.me/shrb_ua" target="_blank" class="channel-link">ШРБ</a></h3>
+      <button id="closeNews" style="background:none; border:none; color:inherit; cursor:pointer; font-size: 20px;">✕</button>
+    </div>
+    <div id="messagesList" style="overflow-y: auto; flex-grow: 1; margin-top: 15px;">
+      Завантажте повідомлення за 24г.
+    </div>
+    <button id="refreshNews" style="margin-top: 10px; padding: 10px; background: #0088cc; color: white; border: none; border-radius: 8px; cursor: pointer; font-weight: bold;">
+      Оновити за 24г
+    </button>
+  </div>
+
+  <div id="hud">
+    <div id="clock">--:--:--</div>
+    <button id="themeToggle">Світла тема</button>
+  </div>
+
+  <div id="legend">
+    <div class="legend-row">
+      <span class="legend-box legend-red"></span>
+      <span>Червоний рівень / небезпека</span>
+    </div>
+    <div class="legend-row">
+      <span class="legend-box legend-yellow"></span>
+      <span>Жовтий рівень / потенційна загроза</span>
+    </div>
+  </div>
+
+  <div id="app-version" style="position: fixed; bottom: 10px; right: 10px; font-size: 12px; color: gray; opacity: 0.7;">
+    v1.4.0
+  </div>
+
+  <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+  <script>
+    const WORKER_HTTP_URL = "https://air-monitor-add.yuriychudak375.workers.dev/";
+    const WS_URL = WORKER_HTTP_URL
+      ? WORKER_HTTP_URL.replace(/^http/, "ws")
+      : ((location.protocol === "https:" ? "wss://" : "ws://") + location.host);
+
+    const TG_BOT_PROXY_URL = null;
+
+    document.getElementById("adminBtn").onclick = () => {
+      location.href = "/admin-login.html";
+    };
+
+    const map = L.map("map").setView([49, 31], 6);
+
+    const militaryBases = [
+      { name: "Оленья (Ту-95МС/22м3)", lat: 68.15, lon: 33.30, icon: "🛫", details: "до 5 бортів Ту-95мс, ~35 бортів Ту-22м3", lastActivity: "Не зафіксована активність" },
+      { name: "Енгельс-2 (Ту-160/95)", lat: 51.48, lon: 46.21, icon: "🛫", details: "до 3 борта Ту-95мс, до 2 бортів Ту-160", lastActivity: "Не зафіксована активність" },
+      { name: "Шайковка (Ту-22М3)", lat: 54.22, lon: 34.36, icon: "🛫", details: "Очікування даних", lastActivity: "Не зафіксована активність" },
+      { name: "Приморсько-Ахтарськ (Шахеди)", lat: 46.03, lon: 38.24, icon: "🎯", details: "Пусковий район БПЛА", lastActivity: "Запусків не виявлено" },
+      { name: "Халіно (Шахеди)", lat: 51.75, lon: 36.14, icon: "🎯", details: "Пусковий район БПЛА", lastActivity: "Запусків не виявлено" },
+      { name: "Міллерово (Шахеди)", lat: 48.95, lon: 40.29, icon: "🎯", details: "Пусковий район БПЛА", lastActivity: "Запусків не виявлено" },
+      { name: "Навля (Шахеди)", lat: 52.87, lon: 34.59, icon: "🎯", details: "Пусковий район БПЛА", lastActivity: "Запусків не виявлено" },
+      { name: "Шаталово (Шахеди)", lat: 54.34, lon: 32.47, icon: "🎯", details: "Пусковий район БПЛА", lastActivity: "Запусків не виявлено" },
+      { name: "Цимбулова (Шахеди)", lat: 53.37, lon: 35.82, icon: "🎯", details: "Пусковий район БПЛА", lastActivity: "Запусків не виявлено" },
+      { name: "Гвардійське (Шахеди)", lat: 45.11, lon: 33.97, icon: "🎯", details: "Пусковий район БПЛА", lastActivity: "Запусків не виявлено" },
+      { name: "Кача (Шахеди)", lat: 44.77, lon: 33.57, icon: "🎯", details: "Пусковий район БПЛА", lastActivity: "Запусків не виявлено" },
+      { name: "Чауда (Шахеди)", lat: 45.00, lon: 35.83, icon: "🎯", details: "Пусковий район БПЛА", lastActivity: "Запусків не виявлено" },
+      { name: "Донецьк (Шахеди)", lat: 48.07, lon: 37.72, icon: "🎯", details: "Пусковий район БПЛА", lastActivity: "Запусків не виявлено" },
+      { name: "Таганрог (Балістика)", lat: 47.27, lon: 38.75, icon: "🚀", details: "Район пуску ракет", lastActivity: "Активності не виявлено" },
+      { name: "Клинці (Балістика)", lat: 52.77, lon: 32.33, icon: "🚀", details: "Район пуску ракет", lastActivity: "Активності не виявлено" },
+      { name: "Курськ (Балістика)", lat: 51.76, lon: 36.03, icon: "🚀", details: "Район пуску ракет", lastActivity: "Активності не виявлено" },
+      { name: "Джанкой (Балістика)", lat: 45.74, lon: 34.35, icon: "🚀", details: "Район пуску ракет", lastActivity: "Активності не виявлено" },
+      { name: "Українка (Ту-95/160)", lat: 51.17, lon: 128.44, icon: "🛫", details: "32-33 борта Ту-95мс/мсм, 7 бортів Ту-160", lastActivity: "Не зафіксована активність" },
+      { name: "Дягілєво (Ту-95мс)", lat: 54.64, lon: 39.56, icon: "🛫", details: "до 1 борта Ту-95мс/мсм", lastActivity: "Не зафіксована активність" }
+    ];
+
+    militaryBases.forEach(base => {
+      L.marker([base.lat, base.lon], {
+        icon: L.divIcon({
+          html: `<div style="font-size: 20px;">${base.icon}</div>`,
+          className: "custom-div-icon",
+          iconSize: [24, 24],
+          iconAnchor: [12, 12]
+        })
+      })
+        .addTo(map)
+        .bindTooltip(base.name, {
+          permanent: true,
+          direction: "top",
+          className: "base-label"
+        })
+        .bindPopup(`
+          <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; min-width: 200px;">
+            <strong style="font-size: 14px; display: block; border-bottom: 1px solid #ccc; padding-bottom: 5px; margin-bottom: 5px;">
+              ${base.name}
+            </strong>
+            <div style="margin-bottom: 4px;">
+              <b>Статус/Борти:</b> <br>
+              <span style="color: #555;">${base.details}</span>
+            </div>
+            <div>
+              <b>Остання активність:</b> <br>
+              <span style="color: #e63946; font-weight: bold;">${base.lastActivity}</span>
+            </div>
+          </div>
+        `);
+    });
+
+    const tilesLight = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 16,
+      minZoom: 4,
+      attribution: "&copy; OpenStreetMap"
+    });
+
+    const esriDarkBase = L.tileLayer(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+      {
+        maxZoom: 16,
+        minZoom: 4,
+        attribution: "Tiles &copy; Esri"
+      }
+    );
+
+    const esriDarkLabels = L.tileLayer(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+      {
+        maxZoom: 16,
+        minZoom: 4,
+        attribution: "Tiles &copy; Esri"
+      }
+    );
+
+    const tilesDark = L.layerGroup([esriDarkBase, esriDarkLabels]);
+
+    let isDark = true;
+    tilesDark.addTo(map);
+
+    const clockEl = document.getElementById("clock");
+    function updateClock() {
+      const now = new Date();
+      clockEl.textContent = now.toLocaleString("uk-UA", {
+        timeZone: "Europe/Kyiv",
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit"
+      });
+    }
+    updateClock();
+    setInterval(updateClock, 1000);
+
+    const themeBtn = document.getElementById("themeToggle");
+    themeBtn.onclick = () => {
+      if (isDark) {
+        map.removeLayer(tilesDark);
+        tilesLight.addTo(map);
+        isDark = false;
+        document.body.classList.remove("dark");
+        document.body.classList.add("light");
+        themeBtn.textContent = "Темна тема";
+      } else {
+        map.removeLayer(tilesLight);
+        tilesDark.addTo(map);
+        isDark = true;
+        document.body.classList.remove("light");
+        document.body.classList.add("dark");
+        themeBtn.textContent = "Світла тема";
+      }
+      updateRayonStyles();
+    };
+
+    const MODEL_PNG = {
+      x101: "models/x101.png",
+      shahed: "models/shahed.png",
+      iskander: "models/iskander.png",
+      kalibr: "models/kalibr.png"
+    };
+
+    const ROT_OFFSET = { x101: -45, shahed: 0, iskander: 0, kalibr: 0 };
+
+    function createMarker(t) {
+      const div = document.createElement("div");
+      div.style.position = "relative";
+      div.style.width = "60px";
+      div.style.height = "60px";
+      div.style.display = "flex";
+      div.style.alignItems = "center";
+      div.style.justifyContent = "center";
+
+      const img = document.createElement("img");
+      img.src = MODEL_PNG[t.type] || MODEL_PNG["x101"];
+      img.style.width = "100%";
+      img.style.height = "100%";
+      img.style.objectFit = "contain";
+      img.style.transformOrigin = "center";
+      img.style.transition = "transform 0.15s linear";
+
+      const badge = document.createElement("span");
+      badge.style.position = "absolute";
+      badge.style.top = "2px";
+      badge.style.right = "2px";
+      badge.style.background = "#ff2a2a";
+      badge.style.color = "#fff";
+      badge.style.fontSize = "11px";
+      badge.style.fontWeight = "700";
+      badge.style.padding = "1px 5px";
+      badge.style.borderRadius = "999px";
+      badge.style.boxShadow = "0 0 6px rgba(0,0,0,0.8)";
+      badge.style.display = (t.count && t.count > 1) ? "inline-block" : "none";
+      badge.textContent = `×${t.count || 1}`;
+
+      div.appendChild(img);
+      div.appendChild(badge);
+
+      const icon = L.divIcon({
+        className: "",
+        html: div,
+        iconSize: [60, 60],
+        iconAnchor: [30, 30]
+      });
+
+      const marker = L.marker([t.lat, t.lon], { icon });
+      marker._imgRef = img;
+      marker._badgeRef = badge;
+
+      const srcText = Array.isArray(t.sources) && t.sources.length ? t.sources.join(", ") : "моніторинг";
+      const cityText = t.cityName ? `Район: ${t.cityName}<br>` : "";
+      marker.bindPopup(`
+        <b>${(t.type || "").toUpperCase()}</b> ${t.count > 1 ? `(×${t.count})` : ""}<br>
+        ${cityText}
+        Джерела: ${srcText}
+      `);
+
+      return marker;
+    }
+
+    const markers = new Map();
+    let rawTargets = [];
+
+    function computeCurrentTargets() {
+      const now = Date.now();
+      return rawTargets.map(t => {
+        if (typeof t.lat0 === "number" && typeof t.createdAt === "number") {
+          const dtSec = Math.max(0, (now - t.createdAt) / 1000);
+          return {
+            ...t,
+            lat: t.lat0 + (t.dy || 0) * (t.speed || 0) * dtSec,
+            lon: t.lon0 + (t.dx || 0) * (t.speed || 0) * dtSec
+          };
+        }
+        return t;
+      });
+    }
+
+    function update(list = []) {
+      const alive = new Set();
+
+      list.forEach(t => {
+        if (typeof t.lat !== "number" || typeof t.lon !== "number") return;
+        alive.add(t.id);
+
+        let marker = markers.get(t.id);
+        if (!marker) {
+          marker = createMarker(t);
+          marker.addTo(map);
+          markers.set(t.id, marker);
+        } else {
+          marker.setLatLng([t.lat, t.lon]);
+        }
+
+        if (marker._badgeRef) {
+          marker._badgeRef.style.display = (t.count && t.count > 1) ? "inline-block" : "none";
+          marker._badgeRef.textContent = `×${t.count || 1}`;
+        }
+
+        let angle = Math.atan2(t.dy || 0, t.dx || 0) * 180 / Math.PI;
+        angle = 90 - angle + (ROT_OFFSET[t.type] || 0);
+        marker._imgRef.style.transform = `rotate(${angle}deg)`;
+      });
+
+      markers.forEach((m, id) => {
+        if (!alive.has(id)) {
+          map.removeLayer(m);
+          markers.delete(id);
+        }
+      });
+    }
+
+    setInterval(() => {
+      if (rawTargets.length > 0) {
+        update(computeCurrentTargets());
+      }
+    }, 1000);
+
+    function norm(s) {
+      return String(s || "")
+        .toLowerCase()
+        .replace(/[«»"']/g, "")
+        .replace(/\s+район$/i, "")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+
+    function resolveAlertLevel(item) {
+      const raw = String(
+        item.alert_level ??
+        item.level ??
+        item.danger_level ??
+        item.severity ??
+        item.status ??
+        item.type ??
+        ""
+      ).toLowerCase().trim();
+
+      if (["yellow", "жовтий", "medium", "warn", "warning", "potential"].includes(raw)) {
+        return "yellow";
+      }
+      if (["red", "червоний", "high", "active", "air_raid", "alarm", "critical"].includes(raw)) {
+        return "red";
+      }
+      if (item.active === true || item.is_active === true || item.location_title || item.rayon) {
+        return "red";
+      }
+      return null;
+    }
+
+    let rayonByKey = new Map();
+    let activeRayons = new Map();
+
+    fetch("rayony.geojson")
+      .then(r => r.json())
+      .then(data => {
+        L.geoJSON(data, {
+          style: () => ({
+            color: "#666",
+            weight: 1,
+            fillColor: "#000",
+            fillOpacity: 0.05
+          }),
+          onEachFeature: (feature, layer) => {
+            const p = feature.properties || {};
+            if (!p.rayon) return;
+
+            const key = norm(p.rayon);
+            rayonByKey.set(key, layer);
+            layer.bindPopup(p.rayon);
+          }
+        }).addTo(map);
+
+        console.log("Rayons loaded:", rayonByKey.size);
+        if (activeRayons.size > 0) updateRayonStyles();
+      })
+      .catch(err => console.error("GeoJSON load error:", err));
+
+    function updateRayonStyles() {
+      rayonByKey.forEach((layer, key) => {
+        const info = activeRayons.get(key);
+
+        if (!info) {
+          layer.unbindTooltip();
+          layer.setStyle({
+            color: isDark ? "#555" : "#777",
+            weight: 1,
+            fillColor: isDark ? "#000" : "#fff",
+            fillOpacity: 0.05
+          });
+          return;
+        }
+
+        if (info.level === "yellow") {
+          layer.setStyle({
+            color: "#ffbe0b",
+            weight: 2,
+            fillColor: "#ffcc00",
+            fillOpacity: 0.35
+          });
+        } else {
+          layer.setStyle({
+            color: "#ff1e1e",
+            weight: 2,
+            fillColor: "#ff2a2a",
+            fillOpacity: 0.45
+          });
+        }
+
+        const startTime = info.startedAt
+          ? new Date(info.startedAt).toLocaleTimeString("uk-UA", {
+              hour: "2-digit",
+              minute: "2-digit",
+              timeZone: "Europe/Kyiv"
+            })
+          : "--:--";
+
+        const levelLabel = info.level === "yellow" ? "ЖОВТИЙ" : "ЧЕРВОНИЙ";
+        layer.unbindTooltip();
+        layer.bindTooltip(`${levelLabel} • ${startTime}`, {
+          permanent: true,
+          direction: "center",
+          className: `alarm-time-label ${info.level}`
+        });
+      });
+    }
+
+    function applyAlerts(alertList = []) {
+      activeRayons.clear();
+
+      alertList.forEach(a => {
+        if (a.alert_type && !["air_raid", "yellow", "red"].includes(String(a.alert_type).toLowerCase())) {
+          return;
+        }
+
+        const level = resolveAlertLevel(a);
+        if (!level) return;
+
+        const rawTitle = a.location_title || a.rayon || a.title || a.name;
+        const key = norm(rawTitle);
+        if (!key || !rayonByKey.has(key)) return;
+
+        const existing = activeRayons.get(key);
+        if (!existing || (existing.level === "yellow" && level === "red")) {
+          activeRayons.set(key, {
+            level,
+            startedAt: a.started_at || a.start_time || a.updated_at || null
+          });
+        }
+      });
+
+      updateRayonStyles();
+    }
+
+    async function pollAlerts() {
+      const base = WORKER_HTTP_URL || location.origin;
+      try {
+        const r = await fetch(`${base}/alerts`);
+        const d = await r.json();
+        if (d && Array.isArray(d.alerts)) {
+          applyAlerts(d.alerts);
+        }
+      } catch (e) {
+        console.error("Poll alerts error:", e);
+      }
+    }
+    setInterval(pollAlerts, 10000);
+    pollAlerts();
+
+    const newsBtn = document.getElementById("newsBtn");
+    const newsSidebar = document.getElementById("newsSidebar");
+    const closeNews = document.getElementById("closeNews");
+    const refreshNews = document.getElementById("refreshNews");
+    const messagesList = document.getElementById("messagesList");
+
+    newsBtn.onclick = () => newsSidebar.classList.add("active");
+    closeNews.onclick = () => newsSidebar.classList.remove("active");
+
+    refreshNews.onclick = async () => {
+      if (!TG_BOT_PROXY_URL) {
+        messagesList.innerHTML = "Стрічка новин вимкнена (не задано безпечний проксі для Telegram API).";
+        return;
+      }
+
+      messagesList.innerHTML = "<i>Завантаження...</i>";
+      try {
+        const response = await fetch(TG_BOT_PROXY_URL);
+        const data = await response.json();
+        const items = Array.isArray(data.items) ? data.items : [];
+
+        if (items.length === 0) {
+          messagesList.innerHTML = "Повідомлень за 24г не знайдено.";
+        } else {
+          messagesList.innerHTML = "";
+          items.forEach(item => {
+            const div = document.createElement("div");
+            div.className = "msg-item";
+            div.innerHTML = `<div class="msg-date">${item.date || ""}</div><div>${item.text || "[Медіа/Фото]"}</div>`;
+            messagesList.appendChild(div);
+          });
+        }
+      } catch (e) {
+        messagesList.innerHTML = "Помилка завантаження стрічки";
+      }
+    };
+
+    const ws = new WebSocket(WS_URL);
+
+    ws.onopen = () => console.log("WS viewer connected:", WS_URL);
+
+    ws.onmessage = e => {
+      try {
+        const d = JSON.parse(e.data);
+        if (d.type === "state") {
+          rawTargets = Array.isArray(d.targets) ? d.targets : [];
+          update(computeCurrentTargets());
+          if (Array.isArray(d.alerts)) applyAlerts(d.alerts);
+        }
+        if (d.type === "alerts") {
+          applyAlerts(d.regions || d.alerts || d.data || []);
+        }
+      } catch (err) {
+        console.error("WS message parse error:", err);
+      }
+    };
+  </script>
+</body>
+</html>

@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8">
+  <title>Адмін — Air Monitor</title>
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+
+  <style>
+    body {
+      margin: 0;
+      background: #111;
+      color: #eee;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    #wrap {
+      display: flex;
+      height: 100vh;
+      width: 100vw;
+    }
+    #map {
+      width: 70vw;
+      height: 100vh;
+    }
+    #panel {
+      width: 30vw;
+      height: 100vh;
+      box-sizing: border-box;
+      padding: 12px;
+      background: #181818;
+      border-left: 1px solid #333;
+      overflow-y: auto;
+    }
+    h2, h3 {
+      margin: 8px 0;
+    }
+    .ws-status {
+      font-size: 12px;
+      padding: 6px 8px;
+      border-radius: 4px;
+      margin-bottom: 10px;
+      background: #242424;
+      border: 1px solid #3a3a3a;
+    }
+    .ws-status.ok {
+      border-color: #2e8b57;
+      color: #8ce0b0;
+    }
+    .ws-status.err {
+      border-color: #aa3333;
+      color: #ff9b9b;
+    }
+    label {
+      font-size: 12px;
+      opacity: 0.9;
+      display: block;
+      margin-top: 4px;
+    }
+    input, select, button {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 6px 8px;
+      margin: 3px 0 8px;
+      background: #222;
+      border: 1px solid #555;
+      color: #eee;
+      border-radius: 4px;
+      font-size: 13px;
+    }
+    button {
+      cursor: pointer;
+      background: #2d6cff;
+      border-color: #2d6cff;
+      font-weight: 600;
+    }
+    button.secondary {
+      background: #333;
+      border-color: #555;
+    }
+    button.save-btn {
+      background: #1f8a4c;
+      border-color: #1f8a4c;
+    }
+    button.del-btn {
+      background: #aa3333;
+      border-color: #aa3333;
+    }
+    button:hover {
+      filter: brightness(1.1);
+    }
+    .row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .target-item {
+      border: 1px solid #333;
+      padding: 8px;
+      margin-bottom: 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      background: #1f1f1f;
+    }
+    .target-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+    }
+    .target-actions {
+      display: flex;
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .target-actions button {
+      width: auto;
+      padding: 5px 10px;
+      font-size: 12px;
+      margin: 0;
+    }
+  </style>
+</head>
+<body>
+
+<div id="wrap">
+  <div id="map"></div>
+
+  <div id="panel">
+    <div id="wsStatus" class="ws-status">WS: підключення...</div>
+
+    <button id="themeBtn" class="secondary">Світла карта (OSM)</button>
+
+    <h2>Додати ціль</h2>
+
+    <label for="type">Тип</label>
+    <select id="type">
+      <option value="x101">X-101</option>
+      <option value="shahed">Shahed</option>
+      <option value="iskander">Iskander</option>
+      <option value="kalibr">Kalibr</option>
+    </select>
+
+    <label>Lat / Lon (клік по карті)</label>
+    <div class="row-2">
+      <input id="lat" type="number" step="0.0001" placeholder="Lat">
+      <input id="lon" type="number" step="0.0001" placeholder="Lon">
+    </div>
+
+    <div class="row-2">
+      <div>
+        <label for="dir">Напрямок</label>
+        <select id="dir">
+          <option value="N">Північ</option>
+          <option value="NE">Пн-Сх</option>
+          <option value="E">Схід</option>
+          <option value="SE">Пд-Сх</option>
+          <option value="S">Південь</option>
+          <option value="SW">Пд-Зх</option>
+          <option value="W">Захід</option>
+          <option value="NW">Пн-Зх</option>
+        </select>
+      </div>
+      <div>
+        <label for="speed">Швидкість</label>
+        <input id="speed" type="number" step="0.005" value="0.03">
+      </div>
+    </div>
+
+    <label for="count">Кількість</label>
+    <input id="count" type="number" min="1" step="1" value="1">
+
+    <button id="addBtn">Додати</button>
+    <button id="clearBtn" class="secondary">Очистити всі</button>
+
+    <h3>Поточні цілі (зміна параметрів)</h3>
+    <div id="list"></div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<script>
+  const WORKER_HTTP_URL = "https://air-monitor-add.yuriychudak375.workers.dev/";
+  const WS_URL = WORKER_HTTP_URL
+    ? WORKER_HTTP_URL.replace(/^http/, "ws")
+    : ((location.protocol === "https:" ? "wss://" : "ws://") + location.host);
+
+  const ADMIN_TOKEN = "42Adminpassfrommapofdrones42";
+
+  const map = L.map("map").setView([49, 31], 6);
+
+  const tilesLight = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 16,
+    minZoom: 4,
+    attribution: "&copy; OpenStreetMap"
+  });
+
+  const esriDarkBase = L.tileLayer(
+    "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+    {
+      maxZoom: 16,
+      minZoom: 4,
+      attribution: "Tiles &copy; Esri"
+    }
+  );
+
+  const esriDarkLabels = L.tileLayer(
+    "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+    {
+      maxZoom: 16,
+      minZoom: 4,
+      attribution: "Tiles &copy; Esri"
+    }
+  );
+
+  const tilesDark = L.layerGroup([esriDarkBase, esriDarkLabels]);
+  let adminDarkMap = true;
+  tilesDark.addTo(map);
+
+  const themeBtn = document.getElementById("themeBtn");
+  themeBtn.onclick = () => {
+    if (adminDarkMap) {
+      map.removeLayer(tilesDark);
+      tilesLight.addTo(map);
+      adminDarkMap = false;
+      themeBtn.textContent = "Темна карта (Esri)";
+    } else {
+      map.removeLayer(tilesLight);
+      tilesDark.addTo(map);
+      adminDarkMap = true;
+      themeBtn.textContent = "Світла карта (OSM)";
+    }
+  };
+
+  const latInput = document.getElementById("lat");
+  const lonInput = document.getElementById("lon");
+
+  map.on("click", e => {
+    latInput.value = e.latlng.lat.toFixed(4);
+    lonInput.value = e.latlng.lng.toFixed(4);
+  });
+
+  const INV_SQRT2 = +(1 / Math.SQRT2).toFixed(4);
+
+  function dirToVector(d) {
+    switch (d) {
+      case "N":  return { dx:  0, dy: +1 };
+      case "NE": return { dx: +INV_SQRT2, dy: +INV_SQRT2 };
+      case "E":  return { dx: +1, dy:  0 };
+      case "SE": return { dx: +INV_SQRT2, dy: -INV_SQRT2 };
+      case "S":  return { dx:  0, dy: -1 };
+      case "SW": return { dx: -INV_SQRT2, dy: -INV_SQRT2 };
+      case "W":  return { dx: -1, dy:  0 };
+      case "NW": return { dx: -INV_SQRT2, dy: +INV_SQRT2 };
+      default:   return { dx:  0, dy:  0 };
+    }
+  }
+
+  function bearingToVector(deg) {
+    const rad = (Number(deg) * Math.PI) / 180;
+    return {
+      dx: +Math.sin(rad).toFixed(4),
+      dy: +Math.cos(rad).toFixed(4)
+    };
+  }
+
+  function vectorToBearing(dx, dy) {
+    const deg = (Math.atan2(Number(dx) || 0, Number(dy) || 0) * 180) / Math.PI;
+    return Math.round((deg + 360) % 360);
+  }
+
+  const wsStatusEl = document.getElementById("wsStatus");
+  let ws = null;
+  let reconnectTimer = null;
+  let currentTargets = [];
+  const listEl = document.getElementById("list");
+
+  function setWsStatus(text, stateClass = "") {
+    wsStatusEl.textContent = text;
+    wsStatusEl.className = `ws-status ${stateClass}`.trim();
+  }
+
+  function connectWs() {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+
+    setWsStatus(`WS: підключення до ${WS_URL}...`);
+    ws = new WebSocket(WS_URL);
+
+    ws.onopen = () => {
+      setWsStatus(`WS: підключено (${WS_URL})`, "ok");
+      if (ADMIN_TOKEN) {
+        send({ role: "admin", action: "auth" });
+      }
+    };
+
+    ws.onmessage = ev => {
+      let data;
+      try { data = JSON.parse(ev.data); } catch { return; }
+
+      if (data.type === "error") {
+        alert(data.message || "Помилка адмін-команди");
+        return;
+      }
+
+      if (data.type === "state") {
+        currentTargets = Array.isArray(data.targets) ? data.targets : [];
+        renderList();
+      }
+    };
+
+    ws.onclose = () => {
+      setWsStatus("WS: відключено (повтор через 3 сек)...", "err");
+      reconnectTimer = setTimeout(connectWs, 3000);
+    };
+
+    ws.onerror = () => {
+      setWsStatus("WS: помилка з'єднання", "err");
+    };
+  }
+
+  function send(obj) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      alert("Немає активного з'єднання з WebSocket-сервером.");
+      return;
+    }
+    const payload = ADMIN_TOKEN ? { ...obj, token: ADMIN_TOKEN } : obj;
+    ws.send(JSON.stringify(payload));
+  }
+
+  function renderList() {
+    listEl.innerHTML = "";
+    if (!currentTargets.length) {
+      listEl.textContent = "Немає активних цілей.";
+      return;
+    }
+
+    currentTargets.forEach(t => {
+      const dx = Number(t.dx ?? 0);
+      const dy = Number(t.dy ?? 0);
+      const speed = Number(t.speed ?? 0);
+      const count = Number(t.count ?? 1);
+      const bearing = vectorToBearing(dx, dy);
+
+      const div = document.createElement("div");
+      div.className = "target-item";
+      div.innerHTML = `
+        <div class="target-head">
+          <b>${(t.type || "unknown").toUpperCase()}</b>
+          <span>ID: ${t.id ?? "—"}</span>
+        </div>
+        <div class="row-2">
+          <div>
+            <label>Курс (0–360°)</label>
+            <input type="number" min="0" max="360" step="1" class="edit-bearing" value="${bearing}">
+          </div>
+          <div>
+            <label>Швидкість</label>
+            <input type="number" step="0.005" class="edit-speed" value="${speed}">
+          </div>
+        </div>
+        <div class="row-2">
+          <div>
+            <label>Румб</label>
+            <select class="edit-dir">
+              <option value="">— курс ° —</option>
+              <option value="N">Північ (0°)</option>
+              <option value="NE">Пн-Сх (45°)</option>
+              <option value="E">Схід (90°)</option>
+              <option value="SE">Пд-Сх (135°)</option>
+              <option value="S">Південь (180°)</option>
+              <option value="SW">Пд-Зх (225°)</option>
+              <option value="W">Захід (270°)</option>
+              <option value="NW">Пн-Зх (315°)</option>
+            </select>
+          </div>
+          <div>
+            <label>Кількість</label>
+            <input type="number" min="1" step="1" class="edit-count" value="${count}">
+          </div>
+        </div>
+      `;
+
+      const bearingInput = div.querySelector(".edit-bearing");
+      const speedInput = div.querySelector(".edit-speed");
+      const dirSelect = div.querySelector(".edit-dir");
+      const countInput = div.querySelector(".edit-count");
+
+      dirSelect.onchange = () => {
+        const mapDeg = { N: 0, NE: 45, E: 90, SE: 135, S: 180, SW: 225, W: 270, NW: 315 };
+        if (dirSelect.value in mapDeg) {
+          bearingInput.value = mapDeg[dirSelect.value];
+        }
+      };
+
+      const actions = document.createElement("div");
+      actions.className = "target-actions";
+
+      const saveBtn = document.createElement("button");
+      saveBtn.className = "save-btn";
+      saveBtn.textContent = "Зберегти";
+      saveBtn.onclick = () => {
+        const degVal = parseFloat(bearingInput.value);
+        const speedVal = parseFloat(speedInput.value);
+        const countVal = parseInt(countInput.value, 10);
+
+        const nextVec = Number.isFinite(degVal) ? bearingToVector(degVal) : { dx, dy };
+        send({
+          role: "admin",
+          action: "update",
+          id: t.id,
+          target: {
+            dx: nextVec.dx,
+            dy: nextVec.dy,
+            speed: Number.isFinite(speedVal) ? speedVal : speed,
+            count: Number.isFinite(countVal) && countVal >= 1 ? countVal : count
+          }
+        });
+      };
+
+      const delBtn = document.createElement("button");
+      delBtn.className = "del-btn";
+      delBtn.textContent = "Видалити";
+      delBtn.onclick = () => {
+        send({ role: "admin", action: "remove", id: t.id });
+      };
+
+      actions.appendChild(saveBtn);
+      actions.appendChild(delBtn);
+      div.appendChild(actions);
+      listEl.appendChild(div);
+    });
+  }
+
+  document.getElementById("addBtn").onclick = () => {
+    const lat = parseFloat(latInput.value);
+    const lon = parseFloat(lonInput.value);
+    if (Number.isNaN(lat) || Number.isNaN(lon)) {
+      alert("Клікни по карті або введи координати.");
+      return;
+    }
+
+    const type = document.getElementById("type").value;
+    const dir = document.getElementById("dir").value;
+    const parsedSpeed = parseFloat(document.getElementById("speed").value);
+    const parsedCount = parseInt(document.getElementById("count").value, 10);
+    const speed = Number.isNaN(parsedSpeed) ? 0.03 : parsedSpeed;
+    const count = Number.isNaN(parsedCount) || parsedCount < 1 ? 1 : parsedCount;
+    const { dx, dy } = dirToVector(dir);
+
+    send({
+      role: "admin",
+      action: "add",
+      target: { type, lat, lon, dx, dy, speed, count }
+    });
+  };
+
+  document.getElementById("clearBtn").onclick = () => {
+    if (!confirm("Точно очистити всі цілі?")) return;
+    send({ role: "admin", action: "clear" });
+  };
+
+  connectWs();
+</script>
+
+</body>
+</html>
